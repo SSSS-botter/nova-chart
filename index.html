@@ -1,0 +1,201 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>NOVA Chart</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <main class="app-shell">
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-mark">N</div>
+        <span>NOVA</span>
+      </div>
+      <nav class="symbol-search">
+        <span class="search-icon">⌕</span>
+        <input id="symbolInput" value="Nikkei 225" list="symbolSuggestions" aria-label="銘柄検索">
+        <datalist id="symbolSuggestions"></datalist>
+        <button id="searchButton" aria-label="検索">↵</button>
+      </nav>
+      <div class="top-actions">
+        <button id="themeButton" class="icon-button" title="テーマ切替">◐</button>
+        <button id="shareButton" class="share-button">共有</button>
+        <div class="avatar">YT</div>
+      </div>
+    </header>
+
+    <aside class="left-rail">
+      <button class="rail-button active" title="カーソル">↖</button>
+      <button class="rail-button" title="トレンドライン" data-draw="trend">╱</button>
+      <button class="rail-button" title="水平線" data-draw="horizontal">―</button>
+      <button class="rail-button" title="矩形" data-draw="rectangle">▱</button>
+      <button class="rail-button" title="テキスト" data-draw="text">T</button>
+      <div class="rail-divider"></div>
+      <button class="rail-button" title="ズームイン" id="zoomIn">＋</button>
+      <button class="rail-button" title="ズームアウト" id="zoomOut">−</button>
+      <button class="rail-button" title="全表示" id="resetView">⛶</button>
+    </aside>
+
+    <section class="workspace">
+      <div class="chart-header">
+        <div class="instrument">
+          <div class="instrument-title">
+            <strong id="symbolTitle">日経平均株価</strong>
+            <span id="symbolCode">N225</span>
+          </div>
+          <div class="price-line">
+            <span id="currentPrice">49,875.24</span>
+            <span id="priceChange" class="positive">+324.18 (+0.65%)</span>
+          </div>
+        </div>
+        <div class="chart-tools">
+          <select id="candleType" class="chart-select" title="ローソク足形式">
+            <option value="candles">通常足</option>
+            <option value="heikin">平均足</option>
+          </select>
+          <select id="splitMode" class="chart-select" title="画面分割">
+            <option value="1">単画面</option>
+            <option value="2h">左右分割</option>
+            <option value="2v">上下分割</option>
+          </select>
+          <div class="timeframes" id="timeframes">
+            <button data-timeframe="1">1分</button>
+            <button data-timeframe="5">5分</button>
+            <button data-timeframe="15" class="active">15分</button>
+            <button data-timeframe="60">1時間</button>
+            <button data-timeframe="D">日足</button>
+          </div>
+          <button id="indicatorButton" class="tool-button">ƒx <span>インジケーター</span></button>
+        </div>
+      </div>
+
+      <div class="chart-area" id="chartArea">
+        <div class="chart-pane primary-pane">
+          <canvas id="chartCanvas"></canvas>
+        </div>
+        <div class="chart-pane secondary-pane" id="secondaryPane" hidden>
+          <div class="secondary-header">
+            <input id="secondarySymbol" list="symbolSuggestions" value="XYZ:TSLA" aria-label="分割チャート銘柄">
+            <button id="secondaryLoad" title="表示">表示</button>
+          </div>
+          <canvas id="secondaryCanvas"></canvas>
+        </div>
+        <div id="chartLegend" class="chart-legend"></div>
+        <div id="crosshairTooltip" class="crosshair-tooltip"></div>
+        <section id="backtestPanel" class="backtest-panel" hidden>
+          <div class="backtest-head">
+            <strong>MAクロスオーバーバックテスト</strong>
+            <button id="backtestClose" aria-label="閉じる">×</button>
+          </div>
+          <div class="backtest-controls">
+            <label>短期MA <input id="fastMa" type="number" value="20" min="2" max="200"></label>
+            <label>長期MA <input id="slowMa" type="number" value="50" min="5" max="300"></label>
+            <button id="runBacktest">実行</button>
+          </div>
+          <div class="backtest-results">
+            <div><span>累計収益</span><strong id="backtestReturn">--</strong></div>
+            <div><span>勝率</span><strong id="backtestWinRate">--</strong></div>
+            <div><span>取引数</span><strong id="backtestTrades">--</strong></div>
+            <div><span>最大DD</span><strong id="backtestDrawdown">--</strong></div>
+          </div>
+        </section>
+      </div>
+
+      <div class="bottom-tabs">
+        <button class="active">チャート分析</button>
+        <button>バックテスト</button>
+        <button>コラボレーション</button>
+      </div>
+    </section>
+
+    <aside class="right-panel">
+      <section class="panel-section watchlist">
+        <div class="panel-heading">
+          <strong>ウォッチリスト</strong>
+          <button title="銘柄追加">＋</button>
+        </div>
+        <div class="watchlist-grid">
+          <span>銘柄</span><span>終値</span><span>変化</span>
+          <strong>BTCUSDC</strong><span id="btcPrice">取得中</span><span id="btcChange" class="positive">--</span>
+          <strong>ZECUSDC</strong><span id="zecPrice">取得中</span><span id="zecChange" class="positive">--</span>
+          <strong>XYZ:TSLA</strong><span id="xyzTslaPrice">取得中</span><span id="xyzTslaChange" class="positive">--</span>
+          <strong>PARA:TOTAL2</strong><span id="paraTotalPrice">取得中</span><span id="paraTotalChange" class="positive">--</span>
+          <strong>N225</strong><span>49,875</span><span class="positive">+0.65%</span>
+          <strong>TOPIX</strong><span>3,426</span><span class="positive">+0.42%</span>
+          <strong>7203</strong><span>2,948</span><span class="negative">-1.12%</span>
+          <strong>9984</strong><span>4,182</span><span class="positive">+1.84%</span>
+        </div>
+      </section>
+
+      <section class="panel-section ai-section">
+        <div class="panel-heading">
+          <strong><span class="spark">✦</span> NOVA AI</strong>
+          <span class="live-dot">Live</span>
+        </div>
+        <div class="ai-card">
+          <div class="ai-label">現在のシグナル</div>
+          <div class="signal">強気・上昇トレンド</div>
+          <p id="aiText">短期移動平均が長期線を上回り、出来高も平均を上回っています。</p>
+          <div class="confidence">
+            <span>確信度</span>
+            <div><i id="confidenceBar"></i></div>
+            <strong id="confidenceValue">78%</strong>
+          </div>
+        </div>
+        <button id="aiAnalyze" class="ai-button">チャートを分析</button>
+      </section>
+
+      <section class="panel-section stats">
+        <div class="panel-heading"><strong>マーケット概要</strong></div>
+        <div class="stat-grid">
+          <div><span>始値</span><strong id="openValue">49,512</strong></div>
+          <div><span>高値</span><strong id="highValue">50,020</strong></div>
+          <div><span>安値</span><strong id="lowValue">49,431</strong></div>
+          <div><span>出来高</span><strong>2.14B</strong></div>
+        </div>
+      </section>
+
+      <section class="panel-section market-depth">
+        <div class="panel-heading"><strong>先物市場データ</strong><span class="live-dot">Live</span></div>
+        <div class="depth-grid">
+          <div><span>資金調達率</span><strong id="fundingRate">--</strong></div>
+          <div><span>オープンインタレスト</span><strong id="openInterest">--</strong></div>
+          <div><span>マーク価格</span><strong id="markPrice">--</strong></div>
+          <div><span>24h変化</span><strong id="dayChange">--</strong></div>
+        </div>
+      </section>
+
+      <section class="panel-section alert-section">
+        <div class="panel-heading"><strong>価格アラート</strong></div>
+        <div class="alert-controls">
+          <select id="alertCondition">
+            <option value="above">以上</option>
+            <option value="below">以下</option>
+          </select>
+          <input id="alertPrice" type="number" min="0" step="any" placeholder="価格">
+          <button id="alertSave">設定</button>
+        </div>
+        <div id="alertStatus" class="alert-status">アラート未設定</div>
+      </section>
+    </aside>
+  </main>
+
+  <dialog id="indicatorDialog">
+    <form method="dialog">
+      <div class="dialog-heading">
+        <strong>インジケーター</strong>
+        <button value="close" aria-label="閉じる">×</button>
+      </div>
+      <label><input type="checkbox" id="maToggle" checked> 移動平均（MA20 / MA50）</label>
+      <label><input type="checkbox" id="rsiToggle" checked> RSI（14）</label>
+      <label><input type="checkbox" id="volumeToggle" checked> 出来高</label>
+      <label><input type="checkbox" id="supertrendToggle"> Supertrend（10 / 3.0）</label>
+    </form>
+  </dialog>
+
+  <div id="toast" class="toast"></div>
+  <script src="app.js"></script>
+</body>
+</html>
