@@ -148,6 +148,16 @@ body.light .backtest-panel { background: rgba(255,255,255,.96); }
 .confidence i { display: block; width: 78%; height: 100%; border-radius: 3px; background: linear-gradient(90deg, #6755e8, #19c7a0); }
 .confidence strong { color: var(--text); }
 .ai-button { width: 100%; height: 36px; margin-top: 9px; border: 1px solid #51459d; border-radius: 7px; background: #27233d; color: #dcd8ff; }
+.paper-badge { padding: 3px 6px; border: 1px solid #51459d; border-radius: 4px; color: #c7bfff; font-size: 9px; letter-spacing: .6px; }
+.strategy-signal { display: flex; flex-direction: column; gap: 5px; margin: 8px 0; padding: 10px; border: 1px solid var(--line); border-radius: 7px; background: var(--panel-2); }
+.strategy-signal span, .strategy-stats span { color: var(--muted); font-size: 10px; }
+.strategy-signal strong { color: var(--muted); font-size: 14px; }
+.strategy-stats { display: grid; gap: 6px; }
+.strategy-stats div { display: flex; justify-content: space-between; align-items: center; padding: 6px 1px; border-bottom: 1px solid var(--line); }
+.strategy-stats strong { font-size: 11px; }
+.strategy-button { width: 100%; height: 34px; margin-top: 8px; border: 1px solid #24896f; border-radius: 6px; background: #123d35; color: #a6f0da; }
+.strategy-button.running { border-color: #a34650; background: #421f29; color: #ffb2ba; }
+.strategy-status { margin-top: 6px; color: var(--muted); font-size: 10px; line-height: 1.4; }
 .stat-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 8px; }
 .stat-grid div { display: flex; flex-direction: column; gap: 4px; padding: 8px; border-radius: 6px; background: #12151d; }
 .stat-grid span { color: var(--muted); font-size: 11px; }

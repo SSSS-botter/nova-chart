@@ -135,9 +135,167 @@ function calculateSupertrend(source, atrPeriod = 10, multiplier = 3) {
       trend = -1;
     }
     direction[i] = trend;
-    line[i] = trend === 1 ? finalLower : finalUpper;
+    line[i] = trend === 1 ? finalLower[i] : finalUpper[i];
   }
   return { line, direction };
+}
+
+function readPaperState() {
+  const initial = {
+    enabled: false,
+    initialEquity: 10000,
+    equity: 10000,
+    dailyStartEquity: 10000,
+    day: new Date().toISOString().slice(0, 10),
+    position: null,
+    trades: []
+  };
+  try {
+    const saved = JSON.parse(localStorage.getItem("nova-paper-strategy") || "null");
+    if (!saved || typeof saved !== "object") return initial;
+    return { ...initial, ...saved, enabled: false };
+  } catch {
+    return initial;
+  }
+}
+
+let paperState = readPaperState();
+let lastProcessedCandleTime = null;
+
+function persistPaperState() {
+  localStorage.setItem("nova-paper-strategy", JSON.stringify(paperState));
+}
+
+function currentStrategySignal(source = candles) {
+  if (source.length < 52) return { side: "flat", reason: "データ不足", stop: null };
+  const fast = source.slice(-20).reduce((sum, candle) => sum + candle.close, 0) / 20;
+  const slow = source.slice(-50).reduce((sum, candle) => sum + candle.close, 0) / 50;
+  const trend = calculateSupertrend(source, 10, 3);
+  const lastIndex = source.length - 1;
+  const direction = trend.direction[lastIndex];
+  const stop = trend.line[lastIndex];
+  if (direction === 1 && fast > slow) return { side: "long", reason: "Supertrend上昇 + MA20 > MA50", stop };
+  if (direction === -1 && fast < slow) return { side: "short", reason: "Supertrend下降 + MA20 < MA50", stop };
+  return { side: "flat", reason: "条件不一致", stop };
+}
+
+function updateStrategyView(signal, statusText) {
+  const signalNode = document.getElementById("strategySignal");
+  const marketReady = Boolean(profile.hyperliquid);
+  const label = !marketReady ? "Hyperliquid銘柄を選択してください" :
+    signal.side === "long" ? "買いシグナル" : signal.side === "short" ? "売りシグナル" : signal.reason;
+  signalNode.textContent = label;
+  signalNode.className = marketReady && signal.side === "long" ? "positive" :
+    marketReady && signal.side === "short" ? "negative" : "";
+  document.getElementById("paperEquity").textContent = `${paperState.equity.toFixed(2)} USDC`;
+  document.getElementById("paperPosition").textContent = paperState.position
+    ? `${paperState.position.side === "long" ? "買い" : "売り"} ${paperState.position.coin} · ${paperState.position.quantity.toFixed(5)}`
+    : "なし";
+  const dailyPnl = paperState.equity - paperState.dailyStartEquity;
+  const pnlNode = document.getElementById("paperDailyPnl");
+  pnlNode.textContent = `${dailyPnl >= 0 ? "+" : ""}${dailyPnl.toFixed(2)} USDC`;
+  pnlNode.className = dailyPnl >= 0 ? "positive" : "negative";
+  const button = document.getElementById("strategyToggle");
+  button.disabled = !marketReady && !paperState.enabled;
+  button.textContent = paperState.enabled ? "ペーパー自動売買を停止" : "ペーパー自動売買を開始";
+  button.classList.toggle("running", paperState.enabled);
+  document.getElementById("strategyStatus").textContent =
+    statusText || (!marketReady ? "デモ価格のため停止 · Hyperliquid先物を選択してください" :
+      paperState.enabled ? "稼働中 · ページを開いている間のみ監視 · 仮想約定のみ" : "停止中 · 実注文は行いません");
+}
+
+function closePaperPosition(price, reason) {
+  const position = paperState.position;
+  if (!position) return;
+  const direction = position.side === "long" ? 1 : -1;
+  const grossPnl = (price - position.entry) * position.quantity * direction;
+  const fees = (position.entry + price) * position.quantity * 0.0004;
+  const pnl = grossPnl - fees;
+  paperState.equity += pnl;
+  paperState.trades.unshift({
+    coin: position.coin,
+    side: position.side,
+    entry: position.entry,
+    exit: price,
+    pnl,
+    reason,
+    time: new Date().toISOString()
+  });
+  paperState.trades = paperState.trades.slice(0, 50);
+  paperState.position = null;
+}
+
+function runPaperStrategy(signal, candle) {
+  const today = new Date().toISOString().slice(0, 10);
+  if (paperState.day !== today) {
+    paperState.day = today;
+    paperState.dailyStartEquity = paperState.equity;
+  }
+
+  const currentPosition = paperState.position;
+  const currentCoin = profile.coin || profile.name;
+  if (currentPosition && currentPosition.coin !== currentCoin) {
+    persistPaperState();
+    return `${currentPosition.coin}の仮想ポジション保有中 · 同銘柄チャートで管理`;
+  }
+  if (currentPosition) {
+    const stopHit = currentPosition.side === "long"
+      ? candle.low <= currentPosition.stop
+      : candle.high >= currentPosition.stop;
+    if (stopHit) {
+      closePaperPosition(currentPosition.stop, "Supertrend stop");
+    } else if (signal.side !== currentPosition.side) {
+      closePaperPosition(candle.close, "signal changed");
+    } else if (signal.stop && (
+      (currentPosition.side === "long" && signal.stop > currentPosition.stop) ||
+      (currentPosition.side === "short" && signal.stop < currentPosition.stop)
+    )) {
+      currentPosition.stop = signal.stop;
+    }
+  }
+
+  const dailyLossLimit = paperState.dailyStartEquity * 0.01;
+  if (paperState.dailyStartEquity - paperState.equity >= dailyLossLimit) {
+    paperState.enabled = false;
+    persistPaperState();
+    return "日次損失上限1%に到達 · 自動売買停止";
+  }
+
+  if (paperState.enabled && !paperState.position && signal.side !== "flat") {
+    const entry = candle.close;
+    const fallbackDistance = Math.max(candle.high - candle.low, entry * 0.002);
+    const validStop = Number.isFinite(signal.stop) && signal.stop > 0 &&
+      (signal.side === "long" ? signal.stop < entry : signal.stop > entry);
+    const stop = validStop ? signal.stop :
+      entry + (signal.side === "long" ? -fallbackDistance : fallbackDistance);
+    const stopDistance = Math.abs(entry - stop);
+    const riskBudget = paperState.equity * 0.005;
+    const riskQuantity = riskBudget / Math.max(stopDistance, entry * 0.0001);
+    const notionalQuantity = paperState.equity / entry;
+    const quantity = Math.min(riskQuantity, notionalQuantity);
+    if (quantity > 0 && Number.isFinite(quantity)) {
+      paperState.position = {
+        coin: currentCoin,
+        side: signal.side,
+        entry,
+        stop,
+        quantity
+      };
+    }
+  }
+  persistPaperState();
+  updateStrategyView(signal);
+}
+
+function refreshStrategySignal(candle = candles.at(-1), processCandle = false) {
+  if (!candle) return;
+  const signal = currentStrategySignal(candles);
+  let statusText;
+  if (processCandle && candle.time.getTime() !== lastProcessedCandleTime) {
+    lastProcessedCandleTime = candle.time.getTime();
+    if (paperState.enabled && profile.hyperliquid) statusText = runPaperStrategy(signal, candle);
+  }
+  updateStrategyView(signal, statusText);
 }
 
 function formatPrice(value) {
@@ -243,10 +401,12 @@ function subscribeHyperliquidCandle(selectedProfile, interval = "15m") {
     if (last && bucket === lastBucket) {
       candles[candles.length - 1] = incoming;
     } else {
+      if (last) refreshStrategySignal(last, true);
       candles.push(incoming);
     }
     document.getElementById("currentPrice").textContent = formatPrice(incoming.close);
     checkPriceAlert(incoming.close);
+    refreshStrategySignal(incoming, false);
     draw();
   });
   socket.addEventListener("close", () => {
@@ -683,6 +843,15 @@ document.getElementById("maToggle").addEventListener("change", event => { showMA
 document.getElementById("rsiToggle").addEventListener("change", event => { showRSI = event.target.checked; draw(); });
 document.getElementById("volumeToggle").addEventListener("change", event => { showVolume = event.target.checked; draw(); });
 document.getElementById("supertrendToggle").addEventListener("change", event => { showSupertrend = event.target.checked; draw(); });
+document.getElementById("strategyToggle").addEventListener("click", () => {
+  if (!profile.hyperliquid) return;
+  paperState.enabled = !paperState.enabled;
+  paperState.day = new Date().toISOString().slice(0, 10);
+  if (!paperState.dailyStartEquity) paperState.dailyStartEquity = paperState.equity;
+  persistPaperState();
+  updateStrategyView(currentStrategySignal());
+  showToast(paperState.enabled ? "ペーパー自動売買を開始しました" : "ペーパー自動売買を停止しました");
+});
 
 document.getElementById("themeButton").addEventListener("click", () => {
   document.body.classList.toggle("light");
@@ -714,6 +883,7 @@ async function loadHyperliquidCandles(selectedProfile, interval = activeInterval
     document.getElementById("highValue").textContent = formatPrice(candles[candles.length - 1].high);
     document.getElementById("lowValue").textContent = formatPrice(candles[candles.length - 1].low);
     draw();
+    refreshStrategySignal(candles.at(-1));
     subscribeHyperliquidCandle(selectedProfile, interval);
     loadHyperliquidMarketContext(selectedProfile);
     restorePriceAlert();
@@ -839,6 +1009,7 @@ async function setSymbol(code) {
   document.getElementById("highValue").textContent = formatPrice(candles[candles.length - 1].high);
   document.getElementById("lowValue").textContent = formatPrice(candles[candles.length - 1].low);
   draw();
+  refreshStrategySignal(candles.at(-1));
 }
 
 document.getElementById("searchButton").addEventListener("click", () => {
@@ -1256,6 +1427,7 @@ if ("ResizeObserver" in window) {
   }).observe(document.getElementById("chartArea"));
 }
 resizeCanvas();
+refreshStrategySignal(candles.at(-1));
 updateWatchlistItem("BTCUSDC", "btcPrice", "btcChange");
 updateWatchlistItem("ZECUSDC", "zecPrice", "zecChange");
 updateWatchlistItem("XYZ:TSLA", "xyzTslaPrice", "xyzTslaChange");
