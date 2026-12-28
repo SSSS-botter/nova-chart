@@ -4,6 +4,7 @@ const secondaryCanvas = document.getElementById("secondaryCanvas");
 const secondaryCtx = secondaryCanvas.getContext("2d");
 const legend = document.getElementById("chartLegend");
 const tooltip = document.getElementById("crosshairTooltip");
+const { findSymbolProfile, normalizeSymbol } = window.NovaSymbolUtils;
 
 let candleCount = 110;
 let viewStart = 20;
@@ -21,6 +22,7 @@ let secondaryDrawings = [];
 let secondaryActiveDraw = false;
 let secondaryCrosshair = null;
 let secondarySocket = null;
+let secondaryLoadRequestId = 0;
 
 const symbolProfiles = {
   "N225": { name: "日経平均株価", base: 49875, volatility: 85 },
@@ -868,16 +870,52 @@ document.getElementById("shareButton").addEventListener("click", async () => {
 });
 
 let activeInterval = "15m";
+let chartLoadRequestId = 0;
 
-async function loadHyperliquidCandles(selectedProfile, interval = activeInterval) {
-  activeInterval = interval;
-  showToast(`${selectedProfile.coin}USDC のデータを取得中...`);
+function symbolInputValue(selectedProfile) {
+  if (selectedProfile.dex) return selectedProfile.coin;
+  if (selectedProfile.hyperliquid) return `${selectedProfile.coin}USDC`;
+  return selectedProfile.name;
+}
+
+async function resolveDexProfile(normalized) {
+  const dex = normalized.slice(0, normalized.indexOf(":"));
+  const response = await fetch("https://api.hyperliquid.xyz/info", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ type: "meta", dex })
+  });
+  if (!response.ok) throw new Error(`銘柄一覧を取得できません (${response.status})`);
+  const meta = await response.json();
+  const asset = (meta.universe || []).find(item =>
+    !item.isDelisted && normalizeSymbol(item.name) === normalized
+  );
+  if (!asset) throw new Error(`${normalized}の銘柄データが見つかりません`);
+  return {
+    name: asset.name.slice(asset.name.indexOf(":") + 1),
+    base: 100,
+    volatility: 1,
+    coin: asset.name,
+    dex,
+    hyperliquid: true
+  };
+}
+
+async function loadHyperliquidCandles(selectedProfile, interval = activeInterval, requestId = ++chartLoadRequestId) {
+  const symbolLabel = selectedProfile.dex ? selectedProfile.coin : `${selectedProfile.coin}USDC`;
+  showToast(`${symbolLabel} のデータを取得中...`);
   try {
     const limitHours = interval === "1d" ? 24 * 180 : interval === "1h" ? 24 * 30 : 48;
-    candles = await fetchHyperliquidCandles(selectedProfile, interval, limitHours);
+    const loadedCandles = await fetchHyperliquidCandles(selectedProfile, interval, limitHours);
+    if (requestId !== chartLoadRequestId) return;
+
+    profile = selectedProfile;
+    activeInterval = interval;
+    candles = loadedCandles;
     viewStart = Math.min(candles.length, interval === "1d" ? 180 : 110);
+    document.getElementById("symbolInput").value = symbolInputValue(selectedProfile);
     document.getElementById("currentPrice").textContent = formatPrice(candles[candles.length - 1].close);
-    document.getElementById("symbolCode").textContent = `${selectedProfile.coin}USDC`;
+    document.getElementById("symbolCode").textContent = symbolLabel;
     document.getElementById("symbolTitle").textContent = `${selectedProfile.name} · Perp`;
     document.getElementById("openValue").textContent = formatPrice(candles[candles.length - 1].open);
     document.getElementById("highValue").textContent = formatPrice(candles[candles.length - 1].high);
@@ -887,118 +925,60 @@ async function loadHyperliquidCandles(selectedProfile, interval = activeInterval
     subscribeHyperliquidCandle(selectedProfile, interval);
     loadHyperliquidMarketContext(selectedProfile);
     restorePriceAlert();
-    showToast(`${selectedProfile.coin}USDC をHyperliquidから更新しました`);
+    showToast(`${symbolLabel} をHyperliquidから更新しました`);
   } catch (error) {
-    showToast(error.message);
+    if (requestId === chartLoadRequestId) {
+      document.getElementById("symbolInput").value = symbolInputValue(profile);
+      showToast(error.message);
+    }
   }
 }
 
 async function setSymbol(code) {
-  const normalized = code.trim().toUpperCase()
-    .replace(/[-_]/g, "")
-    .replace(/^HYPERLIQUID:/, "")
-    .replace(/-PERP$/, "")
-    .replace(/\s+/g, "");
-
-  const compact = normalized.replace(/^(?:HYPERLIQUID:)?/, "");
-  const baseName = compact.replace(/(?:USDC|USDT|PERP)$/g, "");
-
-  const resolvedProfile = Object.entries(symbolProfiles).map(([key, item]) => ({ key, item })).find(({ key, item }) =>
-    key === normalized ||
-    key === compact ||
-    key === `${baseName}USDC` ||
-    item.coin === normalized ||
-    item.coin === `${dexPrefix(item)}${baseName}` ||
-    item.name === baseName ||
-    item.name === normalized
-  )?.item;
-
-  function dexPrefix(item) {
-    return item.dex ? `${item.dex}:` : "";
-  }
-
-  if (resolvedProfile) {
-    profile = resolvedProfile;
-    document.getElementById("symbolInput").value =
-      resolvedProfile.dex ? resolvedProfile.coin : `${resolvedProfile.coin || baseName}USDC`;
-    if (profile.hyperliquid) {
-      await loadHyperliquidCandles(profile);
-      return;
-    }
-  }
-
-  if (!resolvedProfile && baseName) {
-    for (const dex of ["xyz", "para"]) {
-      try {
-        const response = await fetch("https://api.hyperliquid.xyz/info", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ type: "meta", dex })
-        });
-        if (!response.ok) continue;
-        const meta = await response.json();
-        const asset = (meta.universe || []).find(item =>
-          !item.isDelisted &&
-          (item.name === `${dex}:${baseName}` || item.name.replace(`${dex}:`, "") === baseName)
-        );
-        if (asset) {
-          const hipProfile = {
-            name: baseName,
-            base: 100,
-            volatility: 1,
-            coin: asset.name,
-            dex,
-            hyperliquid: true
-          };
-          symbolProfiles[asset.name] = hipProfile;
-          profile = hipProfile;
-          document.getElementById("symbolInput").value = asset.name;
-          await loadHyperliquidCandles(profile);
-          return;
-        }
-      } catch {}
-    }
-  }
-
-  if (normalized.includes(":")) {
-    const [dex, coinName] = normalized.split(":");
-    const hipProfile = {
-      name: coinName,
-      base: 100,
-      volatility: 1,
-      coin: normalized,
-      dex: dex.toLowerCase(),
-      hyperliquid: true
-    };
-    const alias = normalized;
-    symbolProfiles[alias] = hipProfile;
-    profile = hipProfile;
-    document.getElementById("symbolInput").value = alias;
-    await loadHyperliquidCandles(profile);
+  const requestId = ++chartLoadRequestId;
+  const normalized = normalizeSymbol(code);
+  if (!normalized) {
+    document.getElementById("symbolInput").value = symbolInputValue(profile);
+    showToast("銘柄を入力してください");
     return;
   }
-  const coin = normalized.replace(/USDC$/, "").replace(/USDT$/, "").replace(/-PERP$/, "");
-  const alias = normalized.endsWith("USDC") ? normalized : `${coin}USDC`;
-  if (!symbolProfiles[alias] && coin) {
-    symbolProfiles[alias] = {
+
+  let selected = findSymbolProfile(symbolProfiles, normalized);
+  if (!selected && normalized.includes(":")) {
+    try {
+      const hipProfile = await resolveDexProfile(normalized);
+      if (requestId !== chartLoadRequestId) return;
+      symbolProfiles[hipProfile.coin] = hipProfile;
+      await loadHyperliquidCandles(hipProfile, activeInterval, requestId);
+    } catch (error) {
+      if (requestId === chartLoadRequestId) {
+        document.getElementById("symbolInput").value = symbolInputValue(profile);
+        showToast(error.message);
+      }
+    }
+    return;
+  }
+  if (!selected) {
+    const coin = normalized.replace(/(?:USDC|USDT|PERP)$/g, "");
+    const alias = normalized.endsWith("USDC") ? normalized : `${coin}USDC`;
+    selected = symbolProfiles[alias] || (coin ? {
       name: coin,
       base: 100,
       volatility: 1,
       coin,
       hyperliquid: true
-    };
+    } : null);
   }
-  const selected = symbolProfiles[alias];
   if (!selected) {
+    document.getElementById("symbolInput").value = symbolInputValue(profile);
     showToast("ウォッチリストの銘柄を選択してください");
     return;
   }
-  profile = selected;
-  document.getElementById("symbolInput").value = alias;
-  if (profile.hyperliquid) {
-    await loadHyperliquidCandles(profile);
+  if (selected.hyperliquid) {
+    await loadHyperliquidCandles(selected, activeInterval, requestId);
     return;
   }
+  profile = selected;
   candles = generateCandles(110, profile);
   viewStart = 110;
   document.getElementById("symbolTitle").textContent = profile.name;
@@ -1051,6 +1031,32 @@ function showToast(message) {
   showToast.timer = setTimeout(() => toast.classList.remove("show"), 1800);
 }
 
+function formatWatchlistPrice(value) {
+  const price = Number(value);
+  return Number.isFinite(price) ? price.toLocaleString("ja-JP", { maximumFractionDigits: 6 }) : "--";
+}
+
+function renderXyzWatchlist(universe, contexts) {
+  const list = document.getElementById("xyzWatchlistRows");
+  list.textContent = "";
+  universe.forEach((asset, index) => {
+    if (asset.isDelisted) return;
+
+    const context = contexts[index];
+    const mark = Number(context?.markPx);
+    const previous = Number(context?.prevDayPx);
+    const change = previous > 0 ? (mark - previous) / previous * 100 : NaN;
+    const symbol = document.createElement("strong");
+    const price = document.createElement("span");
+    const changeNode = document.createElement("span");
+    symbol.textContent = asset.name;
+    price.textContent = formatWatchlistPrice(mark);
+    changeNode.textContent = Number.isFinite(change) ? `${change >= 0 ? "+" : ""}${change.toFixed(2)}%` : "--";
+    changeNode.className = Number.isFinite(change) ? `watchlist-change ${change >= 0 ? "positive" : "negative"}` : "watchlist-change";
+    list.append(symbol, price, changeNode);
+  });
+}
+
 async function updateWatchlistItem(symbolCode, priceElementId, changeElementId) {
   try {
     const selected = symbolProfiles[symbolCode];
@@ -1069,7 +1075,8 @@ async function updateWatchlistItem(symbolCode, priceElementId, changeElementId) 
 
 document.querySelector(".watchlist-grid").addEventListener("click", event => {
   const row = event.target.closest("strong");
-  if (row && ["BTCUSDC", "ZECUSDC", "XYZ:TSLA", "PARA:TOTAL2"].includes(row.textContent)) {
+  const selected = row && findSymbolProfile(symbolProfiles, normalizeSymbol(row.textContent));
+  if (selected?.hyperliquid) {
     setSymbol(row.textContent);
   }
 });
@@ -1198,11 +1205,18 @@ async function loadHyperliquidSymbols() {
       const dexResponse = await fetch("https://api.hyperliquid.xyz/info", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ type: "meta", dex })
+        body: JSON.stringify(dex === "xyz"
+          ? { type: "metaAndAssetCtxs", dex }
+          : { type: "meta", dex })
       });
-      if (!dexResponse.ok) continue;
-      const dexMeta = await dexResponse.json();
-      (dexMeta.universe || []).forEach(asset => {
+      if (!dexResponse.ok) {
+        if (dex === "xyz") throw new Error(`XYZ銘柄一覧を取得できません (${dexResponse.status})`);
+        continue;
+      }
+      const dexData = await dexResponse.json();
+      const [dexMeta, contexts] = dex === "xyz" ? dexData : [dexData, []];
+      const dexUniverse = dexMeta.universe || [];
+      dexUniverse.forEach(asset => {
         if (asset.isDelisted) return;
         const coin = asset.name;
         if (!symbolProfiles[coin]) {
@@ -1219,6 +1233,7 @@ async function loadHyperliquidSymbols() {
         option.value = coin;
         datalist.appendChild(option);
       });
+      if (dex === "xyz") renderXyzWatchlist(dexUniverse, contexts || []);
     }
   } catch (error) {
     showToast(error.message);
@@ -1323,23 +1338,32 @@ document.getElementById("splitMode").addEventListener("change", event => {
 });
 
 async function loadSecondarySymbol(code, interval = activeInterval) {
-  const normalized = code.trim().toUpperCase();
-  let selected = symbolProfiles[normalized];
-  if (!selected && normalized.includes(":")) {
-    const dex = normalized.split(":")[0].toLowerCase();
-    selected = { name: normalized.split(":")[1], base: 100, volatility: 1, coin: normalized, dex, hyperliquid: true };
-  }
-  if (!selected?.hyperliquid) {
-    showToast("分割チャートにはHyperliquid銘柄を指定してください");
-    return;
-  }
+  const requestId = ++secondaryLoadRequestId;
+  const input = document.getElementById("secondarySymbol");
+  const normalized = normalizeSymbol(code);
   try {
+    let selected = findSymbolProfile(symbolProfiles, normalized);
+    if (!selected && normalized.includes(":")) {
+      selected = await resolveDexProfile(normalized);
+    }
+    if (!selected?.hyperliquid) {
+      throw new Error("分割チャートにはHyperliquid銘柄を指定してください");
+    }
+
+    const loadedCandles = await fetchHyperliquidCandles(selected, interval, 48);
+    if (requestId !== secondaryLoadRequestId) return;
+
+    symbolProfiles[selected.coin] = selected;
     secondaryProfile = selected;
-    secondaryCandles = await fetchHyperliquidCandles(selected, interval, 48);
+    secondaryCandles = loadedCandles;
+    input.value = symbolInputValue(selected);
     drawSecondaryChart();
     subscribeSecondaryCandle(selected, interval);
   } catch (error) {
-    showToast(error.message);
+    if (requestId === secondaryLoadRequestId) {
+      if (secondaryProfile) input.value = symbolInputValue(secondaryProfile);
+      showToast(error.message);
+    }
   }
 }
 
@@ -1430,6 +1454,5 @@ resizeCanvas();
 refreshStrategySignal(candles.at(-1));
 updateWatchlistItem("BTCUSDC", "btcPrice", "btcChange");
 updateWatchlistItem("ZECUSDC", "zecPrice", "zecChange");
-updateWatchlistItem("XYZ:TSLA", "xyzTslaPrice", "xyzTslaChange");
 updateWatchlistItem("PARA:TOTAL2", "paraTotalPrice", "paraTotalChange");
 loadHyperliquidSymbols();
