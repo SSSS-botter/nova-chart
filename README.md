@@ -3,10 +3,13 @@
 NOVA Chart is a browser-based market chart prototype with Hyperliquid perpetual
 market data, chart indicators, alerts, backtesting, and a local paper strategy.
 
-## Windows desktop app
+## Use NOVA Chart
 
-Download the latest Windows build: [NOVA-Chart-Updated.exe](https://github.com/SSSS-botter/nova-chart/raw/main/downloads/NOVA-Chart-Updated.exe).
-Windows 10/11 and the Microsoft Edge WebView2 Runtime are required.
+- Browser version: [Open NOVA Chart](https://ssss-botter.github.io/nova-chart/)
+- Repository and source: [SSSS-botter/nova-chart](https://github.com/SSSS-botter/nova-chart)
+- Windows desktop app: [Download NOVA-Chart-Updated.exe](https://github.com/SSSS-botter/nova-chart/raw/main/downloads/NOVA-Chart-Updated.exe)
+
+The Windows app requires Windows 10/11 and the Microsoft Edge WebView2 Runtime.
 
 ## Strategy mode
 

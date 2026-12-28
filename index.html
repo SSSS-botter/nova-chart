@@ -117,15 +117,15 @@
           <button title="銘柄追加">＋</button>
         </div>
         <div class="watchlist-grid">
-          <span>銘柄</span><span>終値</span><span>変化</span>
-          <strong>BTCUSDC</strong><span id="btcPrice">取得中</span><span id="btcChange" class="positive">--</span>
-          <strong>ZECUSDC</strong><span id="zecPrice">取得中</span><span id="zecChange" class="positive">--</span>
-          <strong>XYZ:TSLA</strong><span id="xyzTslaPrice">取得中</span><span id="xyzTslaChange" class="positive">--</span>
-          <strong>PARA:TOTAL2</strong><span id="paraTotalPrice">取得中</span><span id="paraTotalChange" class="positive">--</span>
-          <strong>N225</strong><span>49,875</span><span class="positive">+0.65%</span>
-          <strong>TOPIX</strong><span>3,426</span><span class="positive">+0.42%</span>
-          <strong>7203</strong><span>2,948</span><span class="negative">-1.12%</span>
-          <strong>9984</strong><span>4,182</span><span class="positive">+1.84%</span>
+          <span>銘柄</span><span>終値</span><span class="watchlist-change">変化</span>
+          <strong>BTCUSDC</strong><span id="btcPrice">取得中</span><span id="btcChange" class="positive watchlist-change">--</span>
+          <strong>ZECUSDC</strong><span id="zecPrice">取得中</span><span id="zecChange" class="positive watchlist-change">--</span>
+          <div class="watchlist-dex-scroll"><div id="xyzWatchlistRows" class="watchlist-dex-grid"></div></div>
+          <strong>PARA:TOTAL2</strong><span id="paraTotalPrice">取得中</span><span id="paraTotalChange" class="positive watchlist-change">--</span>
+          <strong>N225</strong><span>49,875</span><span class="positive watchlist-change">+0.65%</span>
+          <strong>TOPIX</strong><span>3,426</span><span class="positive watchlist-change">+0.42%</span>
+          <strong>7203</strong><span>2,948</span><span class="negative watchlist-change">-1.12%</span>
+          <strong>9984</strong><span>4,182</span><span class="positive watchlist-change">+1.84%</span>
         </div>
       </section>
 
@@ -214,6 +214,7 @@
   </dialog>
 
   <div id="toast" class="toast"></div>
+  <script src="symbol-utils.js"></script>
   <script src="app.js"></script>
 </body>
 </html>
