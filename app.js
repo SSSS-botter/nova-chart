@@ -5,6 +5,7 @@ const secondaryCtx = secondaryCanvas.getContext("2d");
 const legend = document.getElementById("chartLegend");
 const tooltip = document.getElementById("crosshairTooltip");
 const { findSymbolProfile, normalizeSymbol } = window.NovaSymbolUtils;
+const { analyze: analyzePaperModel } = window.NovaPaperModel;
 
 let candleCount = 110;
 let viewStart = 20;
@@ -150,12 +151,40 @@ function readPaperState() {
     dailyStartEquity: 10000,
     day: new Date().toISOString().slice(0, 10),
     position: null,
-    trades: []
+    trades: [],
+    totalPnl: 0,
+    completedTrades: 0,
+    winningTrades: 0,
+    xp: 0,
+    currentStreak: 0,
+    bestStreak: 0,
+    dailyTrades: 0
   };
   try {
     const saved = JSON.parse(localStorage.getItem("nova-paper-strategy") || "null");
     if (!saved || typeof saved !== "object") return initial;
-    return { ...initial, ...saved, enabled: false };
+    const trades = Array.isArray(saved.trades) ? saved.trades.slice(0, 50) : [];
+    const hasSavedValue = key => Object.prototype.hasOwnProperty.call(saved, key);
+    const legacyTotalPnl = Number.isFinite(Number(saved.equity)) && Number.isFinite(Number(saved.initialEquity))
+      ? Number(saved.equity) - Number(saved.initialEquity)
+      : trades.reduce((sum, trade) => sum + (Number(trade.pnl) || 0), 0);
+    return {
+      ...initial,
+      ...saved,
+      enabled: false,
+      trades,
+      totalPnl: hasSavedValue("totalPnl") && Number.isFinite(Number(saved.totalPnl))
+        ? Number(saved.totalPnl) : legacyTotalPnl,
+      completedTrades: hasSavedValue("completedTrades") && Number.isFinite(Number(saved.completedTrades))
+        ? Math.max(0, Number(saved.completedTrades)) : trades.length,
+      winningTrades: hasSavedValue("winningTrades") && Number.isFinite(Number(saved.winningTrades))
+        ? Math.max(0, Number(saved.winningTrades))
+        : trades.filter(trade => Number(trade.pnl) > 0).length,
+      xp: Math.max(0, Number(saved.xp) || 0),
+      currentStreak: Math.max(0, Number(saved.currentStreak) || 0),
+      bestStreak: Math.max(0, Number(saved.bestStreak) || 0),
+      dailyTrades: Math.max(0, Number(saved.dailyTrades) || 0)
+    };
   } catch {
     return initial;
   }
@@ -163,22 +192,111 @@ function readPaperState() {
 
 let paperState = readPaperState();
 let lastProcessedCandleTime = null;
+let modelAnalysisCache = null;
 
 function persistPaperState() {
   localStorage.setItem("nova-paper-strategy", JSON.stringify(paperState));
 }
 
 function currentStrategySignal(source = candles) {
-  if (source.length < 52) return { side: "flat", reason: "データ不足", stop: null };
-  const fast = source.slice(-20).reduce((sum, candle) => sum + candle.close, 0) / 20;
-  const slow = source.slice(-50).reduce((sum, candle) => sum + candle.close, 0) / 50;
+  if (!profile.hyperliquid) return { side: "flat", reason: "実データを選択してください", stop: null };
+  if (source.length < 62) return { side: "flat", reason: "学習データ不足", stop: null };
+  const analysis = getModelAnalysis(source);
   const trend = calculateSupertrend(source, 10, 3);
   const lastIndex = source.length - 1;
-  const direction = trend.direction[lastIndex];
   const stop = trend.line[lastIndex];
-  if (direction === 1 && fast > slow) return { side: "long", reason: "Supertrend上昇 + MA20 > MA50", stop };
-  if (direction === -1 && fast < slow) return { side: "short", reason: "Supertrend下降 + MA20 < MA50", stop };
-  return { side: "flat", reason: "条件不一致", stop };
+  return { side: analysis.side, reason: analysis.reason, stop, analysis };
+}
+
+function getModelAnalysis(source = candles) {
+  const last = source.at(-1);
+  const close = last?.close;
+  const now = Date.now();
+  if (modelAnalysisCache && modelAnalysisCache.symbol === profile.coin &&
+    modelAnalysisCache.interval === activeInterval && modelAnalysisCache.length === source.length &&
+    modelAnalysisCache.close === close && now - modelAnalysisCache.updatedAt < 1500) {
+    return modelAnalysisCache.analysis;
+  }
+  const analysis = analyzePaperModel(source);
+  modelAnalysisCache = { symbol: profile.coin, interval: activeInterval, length: source.length, close, updatedAt: now, analysis };
+  return analysis;
+}
+
+function updateModelView() {
+  const signalNode = document.getElementById("mlSignal");
+  const accuracyNode = document.getElementById("modelAccuracy");
+  const samplesNode = document.getElementById("modelSamples");
+  if (!profile.hyperliquid) {
+    signalNode.textContent = "実データを待っています";
+    signalNode.className = "signal";
+    document.getElementById("aiText").textContent =
+      "Hyperliquidの先物銘柄を選ぶと、ローソク足データでブラウザー内学習します。";
+    document.getElementById("modelScoreBar").style.width = "0%";
+    document.getElementById("modelScoreValue").textContent = "--";
+    accuracyNode.textContent = "--";
+    samplesNode.textContent = "--";
+    return;
+  }
+  const analysis = getModelAnalysis();
+  const label = analysis.side === "long" ? "上昇予測" :
+    analysis.side === "short" ? "下落予測" : analysis.reason;
+  signalNode.textContent = label;
+  signalNode.className = `signal ${analysis.side === "long" ? "positive" : analysis.side === "short" ? "negative" : ""}`;
+  document.getElementById("aiText").textContent = analysis.probability === null
+    ? "予測に必要な履歴が不足しています。より多くのローソク足を読み込んでください。"
+    : `過去データの特徴から次の足を推定しています。未校正のモデル上昇スコア ${Math.round(analysis.probability * 100)}%。売買推奨ではありません。`;
+  const probability = analysis.probability;
+  document.getElementById("modelScoreBar").style.width =
+    `${probability === null ? 0 : Math.round(probability * 100)}%`;
+  document.getElementById("modelScoreValue").textContent =
+    probability === null ? "--" : `${Math.round(probability * 100)}%`;
+  accuracyNode.textContent = analysis.holdoutAccuracy === null
+    ? "--" : `${(analysis.holdoutAccuracy * 100).toFixed(1)}%`;
+  samplesNode.textContent = analysis.holdoutAccuracy === null
+    ? `${analysis.sampleCount} (不足)` : `${analysis.trainingSamples} / ${analysis.holdoutSamples}`;
+}
+
+function updateGameView() {
+  const level = Math.floor(paperState.xp / 100) + 1;
+  const xpInLevel = paperState.xp % 100;
+  document.getElementById("paperLevel").textContent = `LEVEL ${level}`;
+  document.getElementById("paperXp").textContent = String(paperState.xp);
+  document.getElementById("paperXpBar").style.width = `${xpInLevel}%`;
+  const progress = document.querySelector(".progress-track");
+  progress.setAttribute("aria-valuenow", String(xpInLevel));
+  document.getElementById("dailyQuest").textContent = `${Math.min(3, paperState.dailyTrades)} / 3`;
+  document.getElementById("paperAchievement").textContent = paperState.completedTrades === 0
+    ? "🏁 最初の仮想取引を完了して実績を解除"
+    : paperState.bestStreak >= 3 ? `🏆 3連勝達成 · 最長 ${paperState.bestStreak} 連勝`
+      : `🏅 練習中 · 仮想取引 ${paperState.completedTrades} 件完了`;
+  document.getElementById("paperTotalPnl").textContent =
+    `${paperState.totalPnl >= 0 ? "+" : ""}${paperState.totalPnl.toFixed(2)} USDC`;
+  document.getElementById("paperTotalPnl").className = paperState.totalPnl >= 0 ? "positive" : "negative";
+  document.getElementById("paperWinRate").textContent = paperState.completedTrades
+    ? `${(paperState.winningTrades / paperState.completedTrades * 100).toFixed(1)}%` : "--";
+  document.getElementById("paperTradeCount").textContent = String(paperState.completedTrades);
+  document.getElementById("paperBestStreak").textContent = String(paperState.bestStreak);
+
+  const list = document.getElementById("paperTradeHistory");
+  list.textContent = "";
+  if (!paperState.trades.length) {
+    const empty = document.createElement("li");
+    empty.className = "trade-empty";
+    empty.textContent = "仮想取引はまだありません";
+    list.appendChild(empty);
+    return;
+  }
+  paperState.trades.slice(0, 5).forEach(trade => {
+    const item = document.createElement("li");
+    const details = document.createElement("span");
+    const pnl = document.createElement("strong");
+    const direction = trade.side === "long" ? "買い" : "売り";
+    details.textContent = `${trade.coin} · ${direction} · ${new Date(trade.time).toLocaleDateString("ja-JP", { month: "2-digit", day: "2-digit" })}`;
+    pnl.textContent = `${Number(trade.pnl) >= 0 ? "+" : ""}${Number(trade.pnl).toFixed(2)}`;
+    pnl.className = Number(trade.pnl) >= 0 ? "positive" : "negative";
+    item.append(details, pnl);
+    list.appendChild(item);
+  });
 }
 
 function updateStrategyView(signal, statusText) {
@@ -202,8 +320,10 @@ function updateStrategyView(signal, statusText) {
   button.textContent = paperState.enabled ? "ペーパー自動売買を停止" : "ペーパー自動売買を開始";
   button.classList.toggle("running", paperState.enabled);
   document.getElementById("strategyStatus").textContent =
-    statusText || (!marketReady ? "デモ価格のため停止 · Hyperliquid先物を選択してください" :
+    statusText || (!marketReady ? "デモ価格のため停止 · ペーパー専用 · 実注文は行いません" :
       paperState.enabled ? "稼働中 · ページを開いている間のみ監視 · 仮想約定のみ" : "停止中 · 実注文は行いません");
+  updateModelView();
+  updateGameView();
 }
 
 function closePaperPosition(price, reason) {
@@ -214,6 +334,13 @@ function closePaperPosition(price, reason) {
   const fees = (position.entry + price) * position.quantity * 0.0004;
   const pnl = grossPnl - fees;
   paperState.equity += pnl;
+  paperState.totalPnl += pnl;
+  paperState.completedTrades += 1;
+  paperState.winningTrades += pnl > 0 ? 1 : 0;
+  paperState.currentStreak = pnl > 0 ? paperState.currentStreak + 1 : 0;
+  paperState.bestStreak = Math.max(paperState.bestStreak, paperState.currentStreak);
+  paperState.xp += 10;
+  paperState.dailyTrades += 1;
   paperState.trades.unshift({
     coin: position.coin,
     side: position.side,
@@ -232,6 +359,7 @@ function runPaperStrategy(signal, candle) {
   if (paperState.day !== today) {
     paperState.day = today;
     paperState.dailyStartEquity = paperState.equity;
+    paperState.dailyTrades = 0;
   }
 
   const currentPosition = paperState.position;
@@ -848,7 +976,12 @@ document.getElementById("supertrendToggle").addEventListener("change", event => 
 document.getElementById("strategyToggle").addEventListener("click", () => {
   if (!profile.hyperliquid) return;
   paperState.enabled = !paperState.enabled;
-  paperState.day = new Date().toISOString().slice(0, 10);
+  const today = new Date().toISOString().slice(0, 10);
+  if (paperState.day !== today) {
+    paperState.day = today;
+    paperState.dailyStartEquity = paperState.equity;
+    paperState.dailyTrades = 0;
+  }
   if (!paperState.dailyStartEquity) paperState.dailyStartEquity = paperState.equity;
   persistPaperState();
   updateStrategyView(currentStrategySignal());
@@ -1002,25 +1135,18 @@ document.getElementById("symbolInput").addEventListener("keydown", event => {
 
 document.getElementById("aiAnalyze").addEventListener("click", () => {
   const button = document.getElementById("aiAnalyze");
-  button.textContent = "分析中...";
+  const originalText = button.textContent;
+  button.textContent = "モデルを検証中...";
   button.disabled = true;
-  setTimeout(() => {
-    const last = candles[candles.length - 1];
-    const ma = movingAverage(20);
-    const maValue = ma[ma.length - 1];
-    const bullish = last.close > maValue;
-    document.querySelector(".signal").textContent = bullish ? "強気・上昇トレンド" : "注意・調整局面";
-    document.querySelector(".signal").className = bullish ? "signal positive" : "signal negative";
-    document.getElementById("aiText").textContent = bullish
-      ? "MA20を上抜けており、短期モメンタムは上向きです。出来高の厚いゾーンで上値試行が続く可能性があります。"
-      : "短期平均線を下回っており、上値が重くなっています。サポート形成を確認してからエントリーが望ましい局面です。";
-    const confidence = bullish ? 78 : 64;
-    document.getElementById("confidenceBar").style.width = `${confidence}%`;
-    document.getElementById("confidenceValue").textContent = `${confidence}%`;
-    button.textContent = "チャートを分析";
+  try {
+    updateModelView();
+    showToast("過去データでモデルを学習・検証しました");
+  } catch (error) {
+    showToast(`モデル分析に失敗しました: ${error.message}`);
+  } finally {
+    button.textContent = originalText;
     button.disabled = false;
-    showToast("AI分析が完了しました");
-  }, 700);
+  }
 });
 
 function showToast(message) {
@@ -1306,6 +1432,7 @@ document.querySelectorAll(".bottom-tabs button").forEach((button, index) => {
       runBacktest();
     } else {
       backtestPanel.hidden = true;
+      if (index === 2) document.querySelector(".paper-history").scrollIntoView({ behavior: "smooth", block: "nearest" });
     }
   });
 });

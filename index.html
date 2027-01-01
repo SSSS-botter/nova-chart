@@ -106,7 +106,7 @@
       <div class="bottom-tabs">
         <button class="active">チャート分析</button>
         <button>バックテスト</button>
-        <button>コラボレーション</button>
+        <button>トレード履歴</button>
       </div>
     </section>
 
@@ -131,20 +131,25 @@
 
       <section class="panel-section ai-section">
         <div class="panel-heading">
-          <strong><span class="spark">✦</span> NOVA AI</strong>
-          <span class="live-dot">Live</span>
+          <strong><span class="spark">✦</span> NOVA ML</strong>
+          <span class="model-badge">実験用</span>
         </div>
         <div class="ai-card">
-          <div class="ai-label">現在のシグナル</div>
-          <div class="signal">強気・上昇トレンド</div>
-          <p id="aiText">短期移動平均が長期線を上回り、出来高も平均を上回っています。</p>
-          <div class="confidence">
-            <span>確信度</span>
-            <div><i id="confidenceBar"></i></div>
-            <strong id="confidenceValue">78%</strong>
+          <div class="ai-label">次のローソク足の方向スコア</div>
+          <div id="mlSignal" class="signal">データを待っています</div>
+          <p id="aiText">実験用モデルは、読み込んだローソク足の過去データでブラウザー内学習します。</p>
+          <div class="model-score">
+            <span>上昇スコア</span>
+            <div><i id="modelScoreBar"></i></div>
+            <strong id="modelScoreValue">--</strong>
           </div>
+          <div class="model-validation">
+            <span>時系列検証 <strong id="modelAccuracy">--</strong></span>
+            <span>学習 / 検証 <strong id="modelSamples">--</strong></span>
+          </div>
+          <small class="model-disclaimer">スコアは未校正です。検証成績も過去データ上の実験値で、将来の成績を示しません。</small>
         </div>
-        <button id="aiAnalyze" class="ai-button">チャートを分析</button>
+        <button id="aiAnalyze" class="ai-button">モデルを学習して分析</button>
       </section>
 
       <section class="panel-section strategy-section">
@@ -153,7 +158,7 @@
           <span class="paper-badge">PAPER</span>
         </div>
         <div class="strategy-signal">
-          <span>Supertrend + MA20/50</span>
+          <span>ML予測 + Supertrend損切り</span>
           <strong id="strategySignal">計算中</strong>
         </div>
         <div class="strategy-stats">
@@ -162,7 +167,34 @@
           <div><span>本日損益</span><strong id="paperDailyPnl">0.00 USDC</strong></div>
         </div>
         <button id="strategyToggle" class="strategy-button">ペーパー自動売買を開始</button>
-        <div id="strategyStatus" class="strategy-status">停止中 · 実注文は行いません</div>
+        <div id="strategyStatus" class="strategy-status">ペーパー専用 · 実注文は行いません</div>
+        <div class="game-progress">
+          <div class="game-level">
+            <strong id="paperLevel">LEVEL 1</strong>
+            <span><b id="paperXp">0</b> XP</span>
+          </div>
+          <div class="progress-track" role="progressbar" aria-label="次のレベルまでの経験値" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+            <i id="paperXpBar"></i>
+          </div>
+          <div class="game-quest"><span>今日の練習 · 仮想取引 3件</span><strong id="dailyQuest">0 / 3</strong></div>
+          <div class="game-achievement" id="paperAchievement">🏁 最初の仮想取引を完了して実績を解除</div>
+        </div>
+      </section>
+
+      <section class="panel-section paper-history">
+        <div class="panel-heading">
+          <strong>仮想取引の成績</strong>
+          <span class="paper-badge">SIM</span>
+        </div>
+        <div class="paper-performance">
+          <div><span>累計損益</span><strong id="paperTotalPnl">0.00 USDC</strong></div>
+          <div><span>勝率</span><strong id="paperWinRate">--</strong></div>
+          <div><span>完了取引</span><strong id="paperTradeCount">0</strong></div>
+          <div><span>連勝記録</span><strong id="paperBestStreak">0</strong></div>
+        </div>
+        <ol id="paperTradeHistory" class="paper-trade-list">
+          <li class="trade-empty">仮想取引はまだありません</li>
+        </ol>
       </section>
 
       <section class="panel-section stats">
@@ -215,6 +247,7 @@
 
   <div id="toast" class="toast"></div>
   <script src="symbol-utils.js"></script>
+  <script src="ml-paper-model.js"></script>
   <script src="app.js"></script>
 </body>
 </html>
